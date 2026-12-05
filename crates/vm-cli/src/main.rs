@@ -5,9 +5,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use vm_core::{
     audit_ovmf_file, build_network_down_script, build_network_up_script, default_ovmf_replacements,
     discover_host_interfaces, discover_pci_devices, discover_usb_devices, patch_ovmf_copy,
-    write_spoofed_ssdt_file, AuditStatus, DetonationConfig, DiskFormat, GuestOs, HardwarePreset,
-    LinuxEnvChecker, QemuCommandBuilder, QemuImgManager, StealthLevel, VirtualNetworkConfigSet,
-    VmConfig,
+    write_spoofed_ssdt_file, AuditStatus, DetonationConfig, DiskFormat, DisplayBackend, GuestOs,
+    HardwarePreset, LinuxEnvChecker, NetworkMode, QemuCommandBuilder, QemuImgManager, StealthLevel,
+    VgaModel, VirtualNetworkConfigSet, VmConfig,
 };
 use vm_qmp::{snapshots_toml_path, QmpClient, SnapshotTree, VmLifecycleManager};
 
@@ -438,6 +438,25 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(disk) = vm.disks.first_mut() {
                 disk.size_gb = disk_gb;
             }
+            if cfg!(windows) {
+                vm.qmp_socket_path = PathBuf::from(format!(
+                    "tcp:127.0.0.1:{}",
+                    VmConfig::default_qmp_port_for(vm.id)
+                ));
+                vm.display.backend = DisplayBackend::Vnc;
+                vm.display.vga = VgaModel::Std;
+                vm.display.endpoint = format!(
+                    "127.0.0.1:{}",
+                    VmConfig::default_vnc_display_for(vm.id)
+                );
+                if let Some(net) = vm.networks.first_mut() {
+                    if matches!(net.mode, NetworkMode::HostOnly) {
+                        net.mode = NetworkMode::IsolatedLan {
+                            segment_name: "lab-isolated".into(),
+                        };
+                    }
+                }
+            }
 
             // Auto-attach spoofed ACPI SSDT header and OVMF paths if available on Linux
             if vm.stealth.acpi.spoof_oem_ids {
@@ -597,7 +616,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         Commands::Power { config, action } => {
             let vm = VmConfig::load_toml(&config)?;
-            let qmp = QmpClient::connect_unix(&vm.qmp_socket_path).await?;
+            let qmp = QmpClient::connect_endpoint(&vm.qmp_socket_path).await?;
             match action {
                 PowerAction::Status => {
                     let st = qmp.query_status().await?;
@@ -628,7 +647,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         Commands::Iso { config, action } => {
             let vm = VmConfig::load_toml(&config)?;
-            let qmp = QmpClient::connect_unix(&vm.qmp_socket_path).await?;
+            let qmp = QmpClient::connect_endpoint(&vm.qmp_socket_path).await?;
             match action {
                 IsoCommands::Insert { iso_path, device } => {
                     qmp.insert_iso(&device, &iso_path).await?;
@@ -664,7 +683,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 SnapshotTreeCommands::Take { name, notes } => {
-                    let qmp = QmpClient::connect_unix(&vm.qmp_socket_path).await?;
+                    let qmp = QmpClient::connect_endpoint(&vm.qmp_socket_path).await?;
                     let node = VmLifecycleManager::take_live_snapshot(
                         &qmp,
                         &vm_dir,
@@ -676,7 +695,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     println!("Captured live snapshot '{}' (id={}, tag={})", node.name, node.id, node.qcow2_tag);
                 }
                 SnapshotTreeCommands::Revert { name_or_id } => {
-                    let qmp = QmpClient::connect_unix(&vm.qmp_socket_path).await?;
+                    let qmp = QmpClient::connect_endpoint(&vm.qmp_socket_path).await?;
                     let node = VmLifecycleManager::revert_live_snapshot(
                         &qmp,
                         &vm_dir,
@@ -687,7 +706,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     println!("Reverted VM to snapshot '{}' (id={})", node.name, node.id);
                 }
                 SnapshotTreeCommands::Delete { name_or_id } => {
-                    let qmp = QmpClient::connect_unix(&vm.qmp_socket_path).await?;
+                    let qmp = QmpClient::connect_endpoint(&vm.qmp_socket_path).await?;
                     let node = VmLifecycleManager::delete_live_snapshot(
                         &qmp,
                         &vm_dir,
@@ -702,7 +721,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         Commands::Events { config, count } => {
             let vm = VmConfig::load_toml(&config)?;
-            let qmp = QmpClient::connect_unix(&vm.qmp_socket_path).await?;
+            let qmp = QmpClient::connect_endpoint(&vm.qmp_socket_path).await?;
             let mut rx = qmp.subscribe_events();
             println!("Listening for up to {count} QMP events on {}...", vm.qmp_socket_path.display());
             for _ in 0..count {
@@ -753,7 +772,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         Commands::UsbHotplug { config, action } => {
             let vm = VmConfig::load_toml(&config)?;
-            let qmp = QmpClient::connect_unix(&vm.qmp_socket_path).await?;
+            let qmp = QmpClient::connect_endpoint(&vm.qmp_socket_path).await?;
             match action {
                 UsbHotplugCommands::Attach {
                     vendor_id,
@@ -798,7 +817,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             paging,
         } => {
             let vm = VmConfig::load_toml(&config)?;
-            let qmp = QmpClient::connect_unix(&vm.qmp_socket_path).await?;
+            let qmp = QmpClient::connect_endpoint(&vm.qmp_socket_path).await?;
             qmp.dump_guest_memory(&output, &format, paging, false)
                 .await?;
             println!("Saved guest RAM dump ({format}) to {}", output.display());
@@ -815,7 +834,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let vm = VmConfig::load_toml(&config)?;
             let vm_dir = vm_dir_from_config(&config);
-            let qmp = QmpClient::connect_unix(&vm.qmp_socket_path).await?;
+            let qmp = QmpClient::connect_endpoint(&vm.qmp_socket_path).await?;
             let det_cfg = DetonationConfig {
                 sample_label: label,
                 baseline_snapshot: snapshot,
