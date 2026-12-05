@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Tag phiên bản xuất bản GitHub Release (ví dụ: v1.0.2)"
+        description: "Tag phiên bản xuất bản GitHub Release (ví dụ: v1.0.3)"
         required: true
-        default: "v1.0.2"
+        default: "v1.0.3"
         type: string
 
 permissions:
@@ -21,7 +21,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test-and-build:
+  linux-build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -44,10 +44,10 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Run workspace unit tests
+      - name: Run workspace unit tests (Linux)
         run: cargo test --workspace
 
-      - name: Build release binaries
+      - name: Build release binaries (Linux)
         run: cargo build --release --workspace
 
       - name: Package Linux release archive
@@ -55,17 +55,77 @@ jobs:
         env:
           REL_TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
         run: |
-          mkdir -p dist/scripts/guest-audit
+          mkdir -p dist/scripts/guest-audit release-assets
           cp target/release/cawere dist/
           cp target/release/cawere-gui dist/
           cp README.md dist/
           cp scripts/install-linux.sh dist/scripts/
           cp scripts/guest-audit/* dist/scripts/guest-audit/
-          tar -czvf "cawere-linux-x86_64-${REL_TAG}.tar.gz" -C dist .
-          sha256sum "cawere-linux-x86_64-${REL_TAG}.tar.gz" > "cawere-linux-x86_64-${REL_TAG}.tar.gz.sha256"
+          tar -czvf "release-assets/cawere-linux-x86_64-${REL_TAG}.tar.gz" -C dist .
+          (cd release-assets && sha256sum "cawere-linux-x86_64-${REL_TAG}.tar.gz" > "cawere-linux-x86_64-${REL_TAG}.tar.gz.sha256")
 
-      - name: Publish GitHub Release
+      - name: Upload Linux release artifact
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-release-assets
+          path: release-assets/*
+
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Run workspace unit tests (Windows)
+        run: cargo test --workspace
+
+      - name: Build release binaries (Windows .exe)
+        run: cargo build --release --workspace
+
+      - name: Package Windows .exe and zip archive
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          REL_TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
+        run: |
+          $tag = $env:REL_TAG
+          New-Item -ItemType Directory -Force -Path "dist\scripts\guest-audit", "release-assets" | Out-Null
+          Copy-Item "target\release\cawere.exe" "dist\"
+          Copy-Item "target\release\cawere-gui.exe" "dist\"
+          Copy-Item "README.md" "dist\"
+          Copy-Item "scripts\guest-audit\*" "dist\scripts\guest-audit\"
+
+          $standaloneExe = "release-assets\cawere-gui-windows-x86_64-$tag.exe"
+          $zipPath = "release-assets\cawere-windows-x86_64-$tag.zip"
+          Copy-Item "target\release\cawere-gui.exe" $standaloneExe
+          Compress-Archive -Path "dist\*" -DestinationPath $zipPath -Force
+
+          $exeHash = (Get-FileHash $standaloneExe -Algorithm SHA256).Hash.ToLower()
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$exeHash  cawere-gui-windows-x86_64-$tag.exe" | Set-Content "$standaloneExe.sha256"
+          "$zipHash  cawere-windows-x86_64-$tag.zip" | Set-Content "$zipPath.sha256"
+
+      - name: Upload Windows release artifact
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-assets
+          path: release-assets/*
+
+  publish-release:
+    needs: [linux-build, windows-build]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release (Linux + Windows .exe)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
@@ -73,6 +133,4 @@ jobs:
           generate_release_notes: true
           overwrite_files: true
           fail_on_unmatched_files: true
-          files: |
-            cawere-linux-x86_64-*.tar.gz
-            cawere-linux-x86_64-*.tar.gz.sha256
+          files: release-assets/*
