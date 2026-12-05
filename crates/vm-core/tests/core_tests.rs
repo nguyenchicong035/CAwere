@@ -65,18 +65,41 @@ fn qemu_command_builder_applies_stealth_flags_and_escapes_commas() {
     let joined = spec.args.join(" ");
 
     assert!(joined.contains("vmport=off"));
-    assert!(joined.contains("kvm=off"));
     assert!(joined.contains("hv_vendor_id=GenuineIntel"));
-    assert!(joined.contains("+invtsc"));
-    assert!(joined.contains("pmu=off"));
+    #[cfg(not(target_os = "windows"))]
+    {
+        assert!(joined.contains("kvm=off"));
+        assert!(joined.contains("+invtsc"));
+        assert!(joined.contains("pmu=off"));
+        // QMP Unix socket is emitted on Linux
+        assert!(joined.contains("-qmp unix:/var/lib/cawere/lab01/qmp.sock,server=on,wait=off"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        assert!(joined.contains("-accel whpx -accel tcg"));
+        assert!(joined.contains("-qmp unix:"));
+    }
     // MSI manufacturer contains a comma that must be escaped as `,,` for QEMU QemuOpts
     assert!(joined.contains("Micro-Star International Co.,, Ltd."));
     // Strict sandbox blocks SPICE clipboard and file transfer
     assert!(joined.contains("disable-copy-paste=on"));
     assert!(joined.contains("disable-agent-file-xfer=on"));
     assert!(!joined.contains("spicevmc"));
-    // QMP Unix socket is always emitted
-    assert!(joined.contains("-qmp unix:/var/lib/cawere/lab01/qmp.sock,server=on,wait=off"));
+}
+
+#[test]
+fn qemu_command_builder_supports_tcp_qmp_endpoint() {
+    let mut cfg = VmConfig::new(
+        "WinTcpQmp",
+        "/tmp/win_tcp_qmp",
+        GuestOs::Windows11,
+        HardwarePreset::DellXps15,
+        StealthLevel::Balanced,
+    );
+    cfg.qmp_socket_path = PathBuf::from("tcp:127.0.0.1:44444");
+    let spec = QemuCommandBuilder::build(&cfg).expect("build should succeed");
+    let joined = spec.args.join(" ");
+    assert!(joined.contains("-qmp tcp:127.0.0.1:44444,server=on,wait=off"));
 }
 
 #[test]
