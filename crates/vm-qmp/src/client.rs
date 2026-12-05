@@ -122,12 +122,7 @@ impl QmpClient {
         }
     }
 
-    fn is_tcp_qmp_endpoint(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    trimmed.starts_with("tcp:") || trimmed.parse::<std::net::SocketAddr>().is_ok()
-}
-
-/// Creates a `QmpClient` over any `AsyncRead + AsyncWrite` stream and performs QMP handshake.
+    /// Creates a `QmpClient` over any `AsyncRead + AsyncWrite` stream and performs QMP handshake.
     pub async fn from_stream<S>(stream: S) -> Result<Self>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -574,4 +569,9 @@ async fn read_loop<R>(
     for tx in drained {
         let _ = tx.send(Err(QmpError::Disconnected));
     }
+}
+
+fn is_tcp_qmp_endpoint(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.starts_with("tcp:") || trimmed.parse::<std::net::SocketAddr>().is_ok()
 }
