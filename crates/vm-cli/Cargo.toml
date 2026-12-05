@@ -1,0 +1,17 @@
+[package]
+name = "vm-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI frontend for CAwere vm-core"
+
+[[bin]]
+name = "cawere"
+path = "src/main.rs"
+
+[dependencies]
+vm-core = { path = "../vm-core" }
+vm-qmp = { path = "../vm-qmp" }
+tokio = { workspace = true }
+clap = { workspace = true }
+serde_json = { workspace = true }

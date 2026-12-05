@@ -1,0 +1,16 @@
+[package]
+name = "vm-qmp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Async QEMU Machine Protocol (QMP) Unix socket client, VM lifecycle, and Snapshot Tree manager for CAwere"
+
+[dependencies]
+vm-core = { path = "../vm-core" }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
