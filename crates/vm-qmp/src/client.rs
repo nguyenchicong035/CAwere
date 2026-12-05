@@ -77,7 +77,57 @@ impl QmpClient {
         Self::connect_unix(socket_path).await
     }
 
-    /// Creates a `QmpClient` over any `AsyncRead + AsyncWrite` stream and performs QMP handshake.
+    /// Connects to a QEMU QMP TCP socket (e.g. `127.0.0.1:44444`) and completes handshake.
+    pub async fn connect_tcp(addr: &str) -> Result<Self> {
+        let normalized = addr.trim().strip_prefix("tcp:").unwrap_or(addr).trim();
+        let stream = tokio::net::TcpStream::connect(normalized).await?;
+        Self::from_stream(stream).await
+    }
+
+    /// Repeatedly tries to connect to a QMP TCP address until `timeout` elapses.
+    pub async fn connect_tcp_with_retry(addr: &str, timeout: Duration) -> Result<Self> {
+        let normalized = addr.trim().strip_prefix("tcp:").unwrap_or(addr).trim();
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            match tokio::net::TcpStream::connect(normalized).await {
+                Ok(stream) => return Self::from_stream(stream).await,
+                Err(_err) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                }
+                Err(err) => return Err(QmpError::Io(err)),
+            }
+        }
+    }
+
+    /// Connects to either a TCP QMP endpoint (`tcp:127.0.0.1:44444`) or a Unix socket path.
+    pub async fn connect_endpoint(endpoint: impl AsRef<Path>) -> Result<Self> {
+        let raw = endpoint.as_ref().to_string_lossy();
+        if is_tcp_qmp_endpoint(&raw) {
+            Self::connect_tcp(&raw).await
+        } else {
+            Self::connect_unix(endpoint).await
+        }
+    }
+
+    /// Repeatedly tries to connect to either a TCP QMP endpoint or a Unix socket path.
+    pub async fn connect_endpoint_with_retry(
+        endpoint: impl AsRef<Path>,
+        timeout: Duration,
+    ) -> Result<Self> {
+        let raw = endpoint.as_ref().to_string_lossy();
+        if is_tcp_qmp_endpoint(&raw) {
+            Self::connect_tcp_with_retry(&raw, timeout).await
+        } else {
+            Self::connect_unix_with_retry(endpoint, timeout).await
+        }
+    }
+
+    fn is_tcp_qmp_endpoint(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.starts_with("tcp:") || trimmed.parse::<std::net::SocketAddr>().is_ok()
+}
+
+/// Creates a `QmpClient` over any `AsyncRead + AsyncWrite` stream and performs QMP handshake.
     pub async fn from_stream<S>(stream: S) -> Result<Self>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
