@@ -65,18 +65,22 @@ fn qemu_command_builder_applies_stealth_flags_and_escapes_commas() {
     let joined = spec.args.join(" ");
 
     assert!(joined.contains("vmport=off"));
+    assert!(joined.contains("hpet=off"));
+    assert!(!joined.contains("-no-hpet"));
     assert!(joined.contains("hv_vendor_id=GenuineIntel"));
     #[cfg(not(target_os = "windows"))]
     {
         assert!(joined.contains("kvm=off"));
         assert!(joined.contains("+invtsc"));
         assert!(joined.contains("pmu=off"));
+        assert!(joined.contains(",process=cawere-"));
         // QMP Unix socket is emitted on Linux
         assert!(joined.contains("-qmp unix:/var/lib/cawere/lab01/qmp.sock,server=on,wait=off"));
     }
     #[cfg(target_os = "windows")]
     {
         assert!(joined.contains("-accel whpx -accel tcg"));
+        assert!(!joined.contains(",process=cawere-"));
         assert!(joined.contains("-qmp unix:"));
     }
     // MSI manufacturer contains a comma that must be escaped as `,,` for QEMU QemuOpts
