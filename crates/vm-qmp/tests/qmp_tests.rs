@@ -259,3 +259,44 @@ async fn qmp_dump_guest_memory_and_query_dump() {
     drop(client);
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn qmp_connect_endpoint_supports_tcp_for_windows_hosts() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (r, mut w) = tokio::io::split(stream);
+        let mut lines = BufReader::new(r).lines();
+        w.write_all(format!("{GREETING}\r\n").as_bytes())
+            .await
+            .unwrap();
+        w.flush().await.unwrap();
+
+        while let Ok(Some(line)) = lines.next_line().await {
+            let req: Value = serde_json::from_str(&line).unwrap();
+            let id = req["id"].as_u64().unwrap();
+            let cmd = req["execute"].as_str().unwrap();
+            let resp = match cmd {
+                "query-status" => json!({
+                    "return": { "running": true, "singlestep": false, "status": "running" },
+                    "id": id
+                }),
+                _ => json!({ "return": {}, "id": id }),
+            };
+            w.write_all(format!("{resp}\r\n").as_bytes()).await.unwrap();
+            w.flush().await.unwrap();
+        }
+    });
+
+    let endpoint = PathBuf::from(format!("tcp:{addr}"));
+    let client = QmpClient::connect_endpoint_with_retry(&endpoint, Duration::from_secs(2))
+        .await
+        .unwrap();
+    let st = client.query_status().await.unwrap();
+    assert!(st.running);
+
+    drop(client);
+    let _ = server.await;
+}
