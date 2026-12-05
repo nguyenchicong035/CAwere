@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
+use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use uuid::Uuid;
 use vm_core::{
@@ -34,6 +35,16 @@ impl VmLifecycleManager {
                 "Windows requires a TCP QMP endpoint (e.g. `tcp:127.0.0.1:44444`), got '{}'",
                 vm.qmp_socket_path.display()
             )));
+        }
+
+        for disk in &vm.disks {
+            if !disk.path.exists() {
+                return Err(QmpError::InvalidState(format!(
+                    "File ổ đĩa '{}' không tồn tại: {}. Hãy tạo lại VM có tích tạo disk0.qcow2.",
+                    disk.id,
+                    disk.path.display()
+                )));
+            }
         }
 
         let spec = QemuCommandBuilder::build(vm)?;
@@ -67,15 +78,41 @@ impl VmLifecycleManager {
         })?;
 
         let pid = child.id();
-        match QmpClient::connect_endpoint_with_retry(&vm.qmp_socket_path, connect_timeout).await {
-            Ok(qmp) => Ok(RunningVm {
-                pid,
-                child,
-                qmp: Arc::new(qmp),
-            }),
-            Err(err) => {
-                let _ = child.kill().await;
-                Err(err)
+        let deadline = tokio::time::Instant::now() + connect_timeout;
+
+        loop {
+            if let Ok(Some(exit_status)) = child.try_wait() {
+                let stderr_msg = drain_child_stderr(&mut child).await;
+                let detail = if stderr_msg.is_empty() {
+                    format!("QEMU exited early with {exit_status} before opening QMP")
+                } else {
+                    format!("QEMU exited early ({exit_status}): {stderr_msg}")
+                };
+                return Err(QmpError::InvalidState(detail));
+            }
+
+            match QmpClient::connect_endpoint(&vm.qmp_socket_path).await {
+                Ok(qmp) => {
+                    return Ok(RunningVm {
+                        pid,
+                        child,
+                        qmp: Arc::new(qmp),
+                    });
+                }
+                Err(_err) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                }
+                Err(err) => {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    let stderr_msg = drain_child_stderr(&mut child).await;
+                    if stderr_msg.is_empty() {
+                        return Err(err);
+                    }
+                    return Err(QmpError::InvalidState(format!(
+                        "{err} | QEMU stderr: {stderr_msg}"
+                    )));
+                }
             }
         }
     }
@@ -294,6 +331,15 @@ fn spawn_tcpdump(iface: &str, output_pcap: &Path) -> std::result::Result<Child, 
     Err(format!(
         "PCAP capture via tcpdump skipped on non-Linux host (interface '{iface}')"
     ))
+}
+
+async fn drain_child_stderr(child: &mut Child) -> String {
+    let Some(mut stderr) = child.stderr.take() else {
+        return String::new();
+    };
+    let mut buf = String::new();
+    let _ = tokio::time::timeout(Duration::from_millis(400), stderr.read_to_string(&mut buf)).await;
+    buf.trim().to_string()
 }
 
 pub fn snapshots_toml_path(vm_dir: &Path) -> PathBuf {
