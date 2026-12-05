@@ -6,6 +6,16 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag phiên bản xuất bản GitHub Release (ví dụ: v0.1.0)"
+        required: true
+        default: "v0.1.0"
+        type: string
+
+permissions:
+  contents: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -35,16 +45,26 @@ jobs:
         run: cargo build --release --workspace
 
       - name: Package Linux release archive
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        env:
+          REL_TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
         run: |
-          mkdir -p dist
+          mkdir -p dist/scripts/guest-audit
           cp target/release/cawere dist/
           cp target/release/cawere-gui dist/
-          tar -czvf "cawere-linux-x86_64-${GITHUB_REF_NAME}.tar.gz" -C dist cawere cawere-gui
+          cp README.md dist/
+          cp scripts/install-linux.sh dist/scripts/
+          cp scripts/guest-audit/* dist/scripts/guest-audit/
+          tar -czvf "cawere-linux-x86_64-${REL_TAG}.tar.gz" -C dist .
+          sha256sum "cawere-linux-x86_64-${REL_TAG}.tar.gz" > "cawere-linux-x86_64-${REL_TAG}.tar.gz.sha256"
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          name: CAwere ${{ github.event.inputs.release_tag || github.ref_name }}
           generate_release_notes: true
-          files: cawere-linux-x86_64-*.tar.gz
+          files: |
+            cawere-linux-x86_64-*.tar.gz
+            cawere-linux-x86_64-*.tar.gz.sha256
