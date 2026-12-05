@@ -14,9 +14,9 @@ use vm_core::{
     discover_host_interfaces, discover_pci_devices, discover_usb_devices, networks_toml_path,
     patch_ovmf_copy, write_spoofed_ssdt_file, AuditStatus, DetonationConfig, DetonationReport,
     DisplayBackend, EnvReport, GuestOs, HardwarePreset, HostNetInterface, HostPciDevice,
-    HostUsbDevice, LinuxEnvChecker, OvmfAuditReport, QemuCommandBuilder, QemuImgManager,
-    StealthAuditReport, StealthLevel, VgaModel, VirtualNetworkConfigSet, VirtualNetworkProfile,
-    VmConfig,
+    HostUsbDevice, LinuxEnvChecker, NetworkMode, OvmfAuditReport, QemuCommandBuilder,
+    QemuImgManager, StealthAuditReport, StealthLevel, VgaModel, VirtualNetworkConfigSet,
+    VirtualNetworkProfile, VmConfig,
 };
 use vm_qmp::{snapshots_toml_path, SnapshotNode, SnapshotTree, VmLifecycleManager};
 
@@ -151,13 +151,35 @@ async fn create_vm(
     match req.display_backend {
         DisplayBackend::Vnc => {
             vm.display.vga = VgaModel::Std;
-            vm.display.endpoint = vm_dir.join("vnc.sock").to_string_lossy().into_owned();
+            vm.display.endpoint = if cfg!(windows) {
+                format!("127.0.0.1:{}", VmConfig::default_vnc_display_for(vm.id))
+            } else {
+                vm_dir.join("vnc.sock").to_string_lossy().into_owned()
+            };
         }
         DisplayBackend::Spice => {
             vm.display.vga = VgaModel::Qxl;
-            vm.display.endpoint = vm_dir.join("spice.sock").to_string_lossy().into_owned();
+            vm.display.endpoint = if cfg!(windows) {
+                format!("127.0.0.1:{}", 5930 + (vm.id.as_u128() % 80))
+            } else {
+                vm_dir.join("spice.sock").to_string_lossy().into_owned()
+            };
         }
         DisplayBackend::Gtk | DisplayBackend::None => {}
+    }
+
+    if cfg!(windows) {
+        vm.qmp_socket_path = PathBuf::from(format!(
+            "tcp:127.0.0.1:{}",
+            VmConfig::default_qmp_port_for(vm.id)
+        ));
+        if let Some(net) = vm.networks.first_mut() {
+            if matches!(net.mode, NetworkMode::HostOnly) {
+                net.mode = NetworkMode::IsolatedLan {
+                    segment_name: "lab-isolated".into(),
+                };
+            }
+        }
     }
 
     if vm.stealth.acpi.spoof_oem_ids {
