@@ -65,8 +65,8 @@ fn qemu_command_builder_applies_stealth_flags_and_escapes_commas() {
     let joined = spec.args.join(" ");
 
     assert!(joined.contains("vmport=off"));
-    assert!(joined.contains("hpet=off"));
     assert!(!joined.contains("-no-hpet"));
+    assert!(!joined.contains("hpet=off"));
     assert!(joined.contains("hv_vendor_id=GenuineIntel"));
     #[cfg(not(target_os = "windows"))]
     {
@@ -89,6 +89,13 @@ fn qemu_command_builder_applies_stealth_flags_and_escapes_commas() {
     assert!(joined.contains("disable-copy-paste=on"));
     assert!(joined.contains("disable-agent-file-xfer=on"));
     assert!(!joined.contains("spicevmc"));
+
+    // Disabling HPET emits `-machine ...,hpet=off` instead of removed `-no-hpet`
+    cfg.stealth.timing_firmware.hpet_enabled = false;
+    let spec_no_hpet = QemuCommandBuilder::build(&cfg).expect("build with hpet disabled should succeed");
+    let joined_no_hpet = spec_no_hpet.args.join(" ");
+    assert!(joined_no_hpet.contains("hpet=off"));
+    assert!(!joined_no_hpet.contains("-no-hpet"));
 }
 
 #[test]
