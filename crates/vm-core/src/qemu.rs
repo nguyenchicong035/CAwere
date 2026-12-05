@@ -44,16 +44,20 @@ impl QemuCommandBuilder {
         let mut warnings: Vec<String> = Vec::new();
         let stealth_active = vm.stealth.level != StealthLevel::Disabled;
 
-        // 1. VM Process & Name
+        // 1. VM Process & Name (`process=` is POSIX/Linux-only in QEMU)
         let short_id = &vm.id.to_string()[..8];
         args.push("-name".into());
-        args.push(format!(
-            "{},process=cawere-{}",
-            escape_qemu_opt(&vm.name),
-            short_id
-        ));
+        if cfg!(target_os = "windows") {
+            args.push(escape_qemu_opt(&vm.name));
+        } else {
+            args.push(format!(
+                "{},process=cawere-{}",
+                escape_qemu_opt(&vm.name),
+                short_id
+            ));
+        }
 
-        // 2. Machine type, host acceleration, and VMware backdoor port mitigation
+        // 2. Machine type, host acceleration, HPET, and VMware backdoor port mitigation
         let mut machine_opts = vec!["type=q35".to_string()];
         if cfg!(target_os = "windows") {
             args.push("-accel".into());
@@ -63,10 +67,16 @@ impl QemuCommandBuilder {
             if stealth_active && vm.stealth.timing_firmware.disable_vmport {
                 machine_opts.push("vmport=off".to_string());
             }
+            if !vm.stealth.timing_firmware.hpet_enabled {
+                machine_opts.push("hpet=off".to_string());
+            }
         } else {
             machine_opts.push("accel=kvm".to_string());
             if stealth_active && vm.stealth.timing_firmware.disable_vmport {
                 machine_opts.push("vmport=off".to_string());
+            }
+            if !vm.stealth.timing_firmware.hpet_enabled {
+                machine_opts.push("hpet=off".to_string());
             }
             machine_opts.push("kernel_irqchip=on".to_string());
         }
@@ -156,7 +166,7 @@ impl QemuCommandBuilder {
             }
         }
 
-        // 8. RTC & HPET timing controls
+        // 8. RTC timing controls (HPET is configured via `-machine hpet=off` for QEMU 9+/10+)
         let rtc_base = if vm.os_type.is_windows() {
             "localtime"
         } else {
@@ -164,9 +174,6 @@ impl QemuCommandBuilder {
         };
         args.push("-rtc".into());
         args.push(format!("base={rtc_base},driftfix=slew"));
-        if !vm.stealth.timing_firmware.hpet_enabled {
-            args.push("-no-hpet".into());
-        }
 
         // 9. Storage (Disks & CD-ROM)
         push_storage_args(&mut args, vm, stealth_active, &mut warnings);
