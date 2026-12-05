@@ -1,7 +1,9 @@
 use vm_core::{
-    build_network_down_script, build_network_up_script, discover_pci_devices_in,
-    discover_usb_devices_in, VirtualNetKind, VirtualNetworkConfigSet, VirtualNetworkProfile,
+    build_network_down_script, build_network_up_script, VirtualNetKind, VirtualNetworkConfigSet,
+    VirtualNetworkProfile,
 };
+#[cfg(unix)]
+use vm_core::{discover_pci_devices_in, discover_usb_devices_in};
 
 #[test]
 fn virtual_network_config_roundtrip_and_scripts() {
@@ -33,6 +35,7 @@ fn virtual_network_config_roundtrip_and_scripts() {
     let _ = std::fs::remove_file(&temp);
 }
 
+#[cfg(unix)]
 #[test]
 fn usb_and_pci_sysfs_discovery_parse_mock_trees() {
     let root = std::env::temp_dir().join("cawere_sysfs_mock");
