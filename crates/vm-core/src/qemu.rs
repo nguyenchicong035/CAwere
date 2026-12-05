@@ -53,12 +53,23 @@ impl QemuCommandBuilder {
             short_id
         ));
 
-        // 2. Machine type, KVM acceleration, and VMware backdoor port mitigation
-        let mut machine_opts = vec!["type=q35".to_string(), "accel=kvm".to_string()];
-        if stealth_active && vm.stealth.timing_firmware.disable_vmport {
-            machine_opts.push("vmport=off".to_string());
+        // 2. Machine type, host acceleration, and VMware backdoor port mitigation
+        let mut machine_opts = vec!["type=q35".to_string()];
+        if cfg!(target_os = "windows") {
+            args.push("-accel".into());
+            args.push("whpx".into());
+            args.push("-accel".into());
+            args.push("tcg".into());
+            if stealth_active && vm.stealth.timing_firmware.disable_vmport {
+                machine_opts.push("vmport=off".to_string());
+            }
+        } else {
+            machine_opts.push("accel=kvm".to_string());
+            if stealth_active && vm.stealth.timing_firmware.disable_vmport {
+                machine_opts.push("vmport=off".to_string());
+            }
+            machine_opts.push("kernel_irqchip=on".to_string());
         }
-        machine_opts.push("kernel_irqchip=on".to_string());
         args.push("-machine".into());
         args.push(machine_opts.join(","));
 
@@ -182,15 +193,26 @@ impl QemuCommandBuilder {
             args.push("tpm-tis,tpmdev=tpm0".into());
         }
 
-        // 14. QMP control Unix socket (for Stage 2 lifecycle & hot-plug)
+        // 14. QMP control endpoint (Unix socket on Linux, TCP on Windows)
         args.push("-qmp".into());
-        args.push(format!(
-            "unix:{},server=on,wait=off",
-            escape_qemu_opt(&vm.qmp_socket_path.to_string_lossy())
-        ));
+        if let Some(tcp_addr) = vm.qmp_tcp_addr() {
+            args.push(format!(
+                "tcp:{},server=on,wait=off",
+                escape_qemu_opt(&tcp_addr)
+            ));
+        } else {
+            args.push(format!(
+                "unix:{},server=on,wait=off",
+                escape_qemu_opt(&vm.qmp_socket_path.to_string_lossy())
+            ));
+        }
+
+        let program = crate::env::resolve_qemu_system_binary()
+            .to_string_lossy()
+            .into_owned();
 
         Ok(QemuLaunchSpec {
-            program: Self::DEFAULT_QEMU_BIN.into(),
+            program,
             args,
             warnings,
         })
@@ -225,30 +247,35 @@ fn build_cpu_flag(vm: &VmConfig, stealth_active: bool) -> String {
     let mut opts: Vec<String> = Vec::new();
     let cpu = &vm.stealth.cpu;
 
-    if stealth_active && cpu.host_passthrough {
+    if cfg!(target_os = "windows") {
+        // Use `max` on Windows so QEMU works cleanly under both WHPX and TCG fallback.
+        opts.push("max".into());
+    } else if stealth_active && cpu.host_passthrough {
         opts.push("host".into());
     } else {
         opts.push("max".into());
     }
 
-    if stealth_active && cpu.hide_hypervisor_bit {
-        opts.push("kvm=off".into());
-    }
-    if stealth_active && cpu.pmu_off {
-        opts.push("pmu=off".into());
-    }
-    if stealth_active && cpu.expose_l3_cache {
-        opts.push("l3-cache=on".into());
-    }
-    if stealth_active && vm.stealth.timing_firmware.stable_tsc {
-        opts.push("+invtsc".into());
+    if !cfg!(target_os = "windows") {
+        if stealth_active && cpu.hide_hypervisor_bit {
+            opts.push("kvm=off".into());
+        }
+        if stealth_active && cpu.pmu_off {
+            opts.push("pmu=off".into());
+        }
+        if stealth_active && cpu.expose_l3_cache {
+            opts.push("l3-cache=on".into());
+        }
+        if stealth_active && vm.stealth.timing_firmware.stable_tsc {
+            opts.push("+invtsc".into());
+        }
     }
 
     if vm.os_type.is_windows() && (!stealth_active || cpu.hyperv_enlightenments) {
         opts.push("hv_relaxed".into());
         opts.push("hv_vapic".into());
         opts.push("hv_spinlocks=0x1fff".into());
-        if vm.stealth.timing_firmware.stable_tsc {
+        if !cfg!(target_os = "windows") && vm.stealth.timing_firmware.stable_tsc {
             opts.push("hv_time".into());
         }
         if stealth_active && !cpu.hv_vendor_id.is_empty() {
@@ -450,10 +477,18 @@ fn push_network_args(
                     .as_deref()
                     .unwrap_or("cawere-tap0");
                 args.push("-netdev".into());
-                args.push(format!(
-                    "tap,id={netdev_id},ifname={},script=no,downscript=no",
-                    escape_qemu_opt(tap)
-                ));
+                if cfg!(target_os = "windows") {
+                    warnings.push(format!(
+                        "NIC '{}' uses HostOnly TAP ('{}'); on Windows this requires an OpenVPN TAP-Windows adapter, or switch to IsolatedLan / NAT.",
+                        net.id, tap
+                    ));
+                    args.push(format!("tap,id={netdev_id},ifname={}", escape_qemu_opt(tap)));
+                } else {
+                    args.push(format!(
+                        "tap,id={netdev_id},ifname={},script=no,downscript=no",
+                        escape_qemu_opt(tap)
+                    ));
+                }
             }
             NetworkMode::IsolatedLan { segment_name } => {
                 let port = deterministic_mcast_port(segment_name);
