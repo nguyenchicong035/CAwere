@@ -252,10 +252,10 @@ function renderHomeView(container) {
   container.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <h3>Tổng quan Host Linux &amp; QEMU/KVM</h3>
+        <h3>Tổng quan Host (${escapeHtml(env?.host_os || "...")}) &amp; QEMU</h3>
         <div class="kv-list">
           <div class="kv-row"><span class="kv-key">Host OS</span><span class="kv-val mono">${escapeHtml(env?.host_os || "...")}</span></div>
-          <div class="kv-row"><span class="kv-key">KVM Acceleration</span><span class="kv-val">${env?.kvm_available ? "✅ Sẵn sàng" : "⚠ " + escapeHtml(env?.kvm_detail || "N/A")}</span></div>
+          <div class="kv-row"><span class="kv-key">Tăng tốc ảo hóa</span><span class="kv-val">${env?.kvm_available ? "✅ KVM sẵn sàng" : env?.is_linux === false ? "⚡ " + escapeHtml(env?.kvm_detail || "WHPX/TCG") : "⚠ " + escapeHtml(env?.kvm_detail || "N/A")}</span></div>
           <div class="kv-row"><span class="kv-key">QEMU x86_64</span><span class="kv-val mono">${escapeHtml(env?.qemu_version || "Chưa cài")}</span></div>
           <div class="kv-row"><span class="kv-key">OVMF UEFI Firmware</span><span class="kv-val">${env?.ovmf_candidates?.length || 0} cặp tìm thấy</span></div>
           <div class="kv-row"><span class="kv-key">IOMMU / VFIO</span><span class="kv-val">IOMMU=${Boolean(env?.iommu_enabled)} | VFIO=${Boolean(env?.vfio_ready)}</span></div>
