@@ -1,19 +1,15 @@
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use tokio::process::Child;
-#[cfg(unix)]
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use uuid::Uuid;
 use vm_core::{
-    build_tcpdump_args, DetonationConfig, DetonationReport, LabEventRecord, VmConfig,
+    build_tcpdump_args, DetonationConfig, DetonationReport, LabEventRecord, QemuCommandBuilder,
+    VmConfig,
 };
-#[cfg(unix)]
-use vm_core::QemuCommandBuilder;
 
 use crate::client::QmpClient;
 use crate::error::{QmpError, Result};
@@ -31,17 +27,25 @@ pub struct RunningVm {
 pub struct VmLifecycleManager;
 
 impl VmLifecycleManager {
-    /// Spawns `qemu-system-x86_64` for `vm` and connects to its QMP Unix Domain Socket.
-    #[cfg(unix)]
+    /// Spawns `qemu-system-x86_64` for `vm` and connects to its QMP endpoint (Unix socket on Linux, TCP on Windows).
     pub async fn launch(vm: &VmConfig, connect_timeout: Duration) -> Result<RunningVm> {
+        if cfg!(not(unix)) && vm.qmp_tcp_addr().is_none() {
+            return Err(QmpError::UnsupportedPlatform(format!(
+                "Windows requires a TCP QMP endpoint (e.g. `tcp:127.0.0.1:44444`), got '{}'",
+                vm.qmp_socket_path.display()
+            )));
+        }
+
         let spec = QemuCommandBuilder::build(vm)?;
 
-        if vm.qmp_socket_path.exists() {
-            let _ = std::fs::remove_file(&vm.qmp_socket_path);
-        }
-        if let Some(parent) = vm.qmp_socket_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
+        if vm.qmp_tcp_addr().is_none() {
+            if vm.qmp_socket_path.exists() {
+                let _ = std::fs::remove_file(&vm.qmp_socket_path);
+            }
+            if let Some(parent) = vm.qmp_socket_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
+                }
             }
         }
 
@@ -55,7 +59,7 @@ impl VmLifecycleManager {
             if err.kind() == std::io::ErrorKind::NotFound {
                 QmpError::Core(vm_core::CoreError::ExternalToolMissing {
                     tool: spec.program.clone(),
-                    hint: "Install qemu-system-x86_64 on your Linux host".into(),
+                    hint: "Install qemu-system-x86_64 (Linux) or QEMU for Windows (C:\\Program Files\\qemu)".into(),
                 })
             } else {
                 QmpError::Io(err)
@@ -63,7 +67,7 @@ impl VmLifecycleManager {
         })?;
 
         let pid = child.id();
-        match QmpClient::connect_unix_with_retry(&vm.qmp_socket_path, connect_timeout).await {
+        match QmpClient::connect_endpoint_with_retry(&vm.qmp_socket_path, connect_timeout).await {
             Ok(qmp) => Ok(RunningVm {
                 pid,
                 child,
@@ -74,13 +78,6 @@ impl VmLifecycleManager {
                 Err(err)
             }
         }
-    }
-
-    #[cfg(not(unix))]
-    pub async fn launch(_vm: &VmConfig, _connect_timeout: Duration) -> Result<RunningVm> {
-        Err(QmpError::UnsupportedPlatform(
-            "Spawning QEMU with Unix QMP sockets requires Linux/Unix".into(),
-        ))
     }
 
     /// Sends ACPI `system_powerdown` and waits up to `timeout` for a `SHUTDOWN` event.
