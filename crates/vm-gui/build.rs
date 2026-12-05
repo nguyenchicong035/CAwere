@@ -2,21 +2,59 @@ use std::fs;
 use std::path::Path;
 
 fn main() {
-    ensure_default_rgba_icon(Path::new("icons/icon.png"));
+    ensure_default_icons(Path::new("icons/icon.png"), Path::new("icons/icon.ico"));
     println!("cargo:rerun-if-changed=icons/icon.png");
+    println!("cargo:rerun-if-changed=icons/icon.ico");
     tauri_build::build();
 }
 
-/// Generates a minimal valid 32x32 8-bit RGBA PNG if `icons/icon.png` is missing,
-/// satisfying `tauri::generate_context!()` compile-time icon embedding.
-fn ensure_default_rgba_icon(path: &Path) {
-    if path.exists() {
-        return;
-    }
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
+/// Generates minimal valid 32x32 8-bit RGBA PNG + ICO if missing,
+/// satisfying `tauri::generate_context!()` and Windows `tauri-build` icon embedding.
+fn ensure_default_icons(png_path: &Path, ico_path: &Path) {
+    let png = if png_path.exists() {
+        fs::read(png_path).ok()
+    } else {
+        None
+    };
 
+    let png = png.unwrap_or_else(|| {
+        if let Some(parent) = png_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let generated = build_default_32x32_rgba_png();
+        let _ = fs::write(png_path, &generated);
+        generated
+    });
+
+    if !ico_path.exists() {
+        if let Some(parent) = ico_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let ico = wrap_png_as_32x32_ico(&png);
+        let _ = fs::write(ico_path, ico);
+    }
+}
+
+fn wrap_png_as_32x32_ico(png: &[u8]) -> Vec<u8> {
+    let mut ico = Vec::with_capacity(22 + png.len());
+    // ICONDIR: reserved=0, type=1 (ICO), count=1
+    ico.extend_from_slice(&0u16.to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    // ICONDIRENTRY: 32x32, 0 colors, reserved=0, planes=1, bpp=32, size, offset=22
+    ico.push(32);
+    ico.push(32);
+    ico.push(0);
+    ico.push(0);
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&32u16.to_le_bytes());
+    ico.extend_from_slice(&(png.len() as u32).to_le_bytes());
+    ico.extend_from_slice(&22u32.to_le_bytes());
+    ico.extend_from_slice(png);
+    ico
+}
+
+fn build_default_32x32_rgba_png() -> Vec<u8> {
     const W: u32 = 32;
     const H: u32 = 32;
     let mut raw = Vec::with_capacity((H * (1 + W * 4)) as usize);
@@ -51,8 +89,7 @@ fn ensure_default_rgba_icon(path: &Path) {
     push_chunk(&mut png, b"IHDR", &ihdr);
     push_chunk(&mut png, b"IDAT", &zlib);
     push_chunk(&mut png, b"IEND", &[]);
-
-    let _ = fs::write(path, png);
+    png
 }
 
 fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
