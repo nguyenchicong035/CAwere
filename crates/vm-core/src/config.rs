@@ -241,6 +241,30 @@ pub struct VmConfig {
 }
 
 impl VmConfig {
+    /// Deterministic localhost TCP port in `44000..54000` derived from a VM UUID (for Windows QMP).
+    pub fn default_qmp_port_for(id: Uuid) -> u16 {
+        44000 + (id.as_u128() % 10000) as u16
+    }
+
+    /// Deterministic VNC display number in `10..90` (`5910..5989`) derived from a VM UUID.
+    pub fn default_vnc_display_for(id: Uuid) -> u16 {
+        10 + (id.as_u128() % 80) as u16
+    }
+
+    /// Returns `Some("host:port")` when `qmp_socket_path` encodes a TCP QMP endpoint (`tcp:127.0.0.1:4444`).
+    pub fn qmp_tcp_addr(&self) -> Option<String> {
+        let raw = self.qmp_socket_path.to_string_lossy();
+        if let Some(rest) = raw.strip_prefix("tcp:") {
+            if !rest.trim().is_empty() {
+                return Some(rest.trim().to_string());
+            }
+        }
+        if raw.parse::<std::net::SocketAddr>().is_ok() {
+            return Some(raw.into_owned());
+        }
+        None
+    }
+
     /// Creates a new `VmConfig` with sensible VMware-like + security-lab defaults.
     pub fn new(
         name: impl Into<String>,
@@ -370,19 +394,37 @@ impl VmConfig {
 
         cloned.id = new_id;
         cloned.name = new_name.into();
-        cloned.qmp_socket_path = new_dir.join("qmp.sock");
+        cloned.qmp_socket_path = if self.qmp_tcp_addr().is_some() || cfg!(windows) {
+            PathBuf::from(format!(
+                "tcp:127.0.0.1:{}",
+                Self::default_qmp_port_for(new_id)
+            ))
+        } else {
+            new_dir.join("qmp.sock")
+        };
 
         if matches!(
             cloned.display.backend,
             DisplayBackend::Spice | DisplayBackend::Vnc
-        ) && cloned.display.endpoint.ends_with(".sock")
-        {
-            let sock_name = if cloned.display.backend == DisplayBackend::Spice {
-                "spice.sock"
-            } else {
-                "vnc.sock"
-            };
-            cloned.display.endpoint = new_dir.join(sock_name).to_string_lossy().into_owned();
+        ) {
+            if cloned.display.endpoint.ends_with(".sock") {
+                let sock_name = if cloned.display.backend == DisplayBackend::Spice {
+                    "spice.sock"
+                } else {
+                    "vnc.sock"
+                };
+                cloned.display.endpoint = new_dir.join(sock_name).to_string_lossy().into_owned();
+            } else if cloned.display.backend == DisplayBackend::Vnc {
+                cloned.display.endpoint = format!(
+                    "127.0.0.1:{}",
+                    Self::default_vnc_display_for(new_id)
+                );
+            } else if cloned.display.backend == DisplayBackend::Spice {
+                cloned.display.endpoint = format!(
+                    "127.0.0.1:{}",
+                    5930 + (new_id.as_u128() % 80) as u16
+                );
+            }
         }
 
         if let Some(first_disk) = cloned.disks.first_mut() {
