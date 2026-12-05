@@ -47,7 +47,7 @@ pub struct QemuImgManager {
 
 impl Default for QemuImgManager {
     fn default() -> Self {
-        Self::new("qemu-img")
+        Self::new(crate::env::resolve_qemu_img_binary())
     }
 }
 
@@ -171,7 +171,7 @@ impl QemuImgManager {
                 if err.kind() == std::io::ErrorKind::NotFound {
                     CoreError::ExternalToolMissing {
                         tool: self.binary.display().to_string(),
-                        hint: "Install qemu-utils / qemu-img on your Linux host".into(),
+                        hint: "Install qemu-img (`qemu-utils` on Linux, or QEMU for Windows at C:\\Program Files\\qemu)".into(),
                     }
                 } else {
                     CoreError::Io(err)
