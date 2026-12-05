@@ -1,0 +1,15 @@
+/target/
+**/*.rs.bk
+*.qcow2
+*.raw
+*.img
+*.iso
+*.fd
+*.elf
+*.dmp
+*.pcap
+*.sock
+*.log
+/vms/
+/CAwereVMs/
+.DS_Store
