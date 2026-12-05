@@ -1,0 +1,32 @@
+[package]
+name = "vm-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VMware Workstation-style Tauri v2 Desktop GUI, VNC/SPICE console bridge, GitHub Updater & Contact Info for CAwere"
+
+[lib]
+name = "vm_gui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "cawere-gui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+vm-core = { path = "../vm-core" }
+vm-qmp = { path = "../vm-qmp" }
+tauri = { version = "2.0", features = [] }
+tauri-plugin-opener = "2.0"
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio-tungstenite = "0.24"
+futures-util = "0.3"
