@@ -107,7 +107,7 @@ async fn handle_ws_client(tcp: TcpStream, endpoint: &str) -> Result<(), String> 
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     if ws_tx
-                        .send(Message::Binary(buf[..n].to_vec().into()))
+                        .send(Message::Binary(buf[..n].to_vec()))
                         .await
                         .is_err()
                     {
