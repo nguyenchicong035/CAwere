@@ -302,16 +302,22 @@ async fn power_action(
                 let app_clone = app.clone();
                 let id_str = id.to_string();
                 let handle = tokio::spawn(async move {
-                    while let Ok(ev) = rx.recv().await {
-                        let detail = format!("{:?}", ev.classify());
-                        let _ = app_clone.emit(
-                            "vm-event",
-                            VmEventPayload {
-                                vm_id: id_str.clone(),
-                                event: ev.event,
-                                detail,
-                            },
-                        );
+                    loop {
+                        match rx.recv().await {
+                            Ok(ev) => {
+                                let detail = format!("{:?}", ev.classify());
+                                let _ = app_clone.emit(
+                                    "vm-event",
+                                    VmEventPayload {
+                                        vm_id: id_str.clone(),
+                                        event: ev.event,
+                                        detail,
+                                    },
+                                );
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        }
                     }
                 });
                 if let Some(old) = state.event_tasks.lock().await.insert(id, handle) {
