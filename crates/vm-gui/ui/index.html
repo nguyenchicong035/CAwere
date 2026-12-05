@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CAwere — QEMU/KVM Security Lab Workstation</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top VMware-style Toolbar -->
+  <header class="toolbar">
+    <div class="brand">🛡 CAwere</div>
+
+    <div class="toolbar-group">
+      <button id="btn-power-on" class="success" title="Power On VM">▶ Power On</button>
+      <button id="btn-shutdown" title="ACPI Graceful Shut Down">⏻ Shut Down</button>
+      <button id="btn-power-off" class="danger" title="Hard Power Off">⏹ Power Off</button>
+      <button id="btn-suspend" title="Pause / Resume vCPU">⏸ Pause/Resume</button>
+      <button id="btn-reset" title="Hard Reset">↻ Reset</button>
+    </div>
+
+    <div class="toolbar-group">
+      <button id="btn-take-snap" title="Take Live Snapshot">📸 Take Snapshot</button>
+      <button id="btn-revert-clean" title="Revert to Latest / Clean Snapshot">⏪ Revert Clean</button>
+      <button id="btn-snap-tree" title="Open Snapshot Tree Manager">🌳 Snapshot Tree</button>
+      <button id="btn-settings" title="VM Settings & Anti-Fingerprinting">⚙ VM Settings</button>
+      <button id="btn-clone" title="Clone VM">🧬 Clone</button>
+      <button id="btn-net-editor" title="Virtual Network Editor (NAT / Host-Only / Bridged / Isolated)">🌐 Network Editor</button>
+      <button id="btn-detonate" title="Automated Malware Detonation & PCAP/RAM Capture">☣ Detonation Lab</button>
+    </div>
+
+    <div class="toolbar-group">
+      <button id="btn-fit" title="Fit Console">⛶ Fit Guest</button>
+      <button id="btn-fullscreen" title="Toggle Fullscreen">🖵 Full Screen</button>
+    </div>
+
+    <div class="toolbar-spacer"></div>
+
+    <button id="btn-check-update" title="Kiểm tra cập nhật từ GitHub Releases">⬇ Cập nhật</button>
+    <button id="btn-about" class="primary" title="Thông tin liên hệ GitHub & Tác giả">👤 GitHub / Liên hệ</button>
+  </header>
+
+  <!-- Main 2-Pane Workspace -->
+  <div class="workspace">
+    <!-- Left Sidebar: VM Library -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-title-row">
+          <span>VM Library</span>
+          <button id="btn-refresh-lib" style="padding:2px 7px;">↻</button>
+        </div>
+        <button id="btn-new-vm" class="primary" style="justify-content:center;">+ Create a New Virtual Machine</button>
+      </div>
+      <div id="vm-library-list" class="vm-list"></div>
+    </aside>
+
+    <!-- Center Main Viewport -->
+    <main class="viewport">
+      <div id="tab-bar" class="tab-bar"></div>
+      <div id="tab-content" class="tab-content"></div>
+    </main>
+  </div>
+
+  <!-- Bottom Status Bar -->
+  <footer class="statusbar">
+    <div id="status-pills" class="status-pills">
+      <span>Sẵn sàng</span>
+    </div>
+    <div>Thoát bắt chuột Console: <span class="mono">Ctrl + Alt</span></div>
+  </footer>
+
+  <!-- Modal: New VM Wizard -->
+  <div id="modal-new-vm" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <span>Create a New Virtual Machine (Wizard)</span>
+        <button data-close="modal-new-vm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Tên máy ảo</label>
+            <input id="new-vm-name" value="Win11-MalwareLab" />
+          </div>
+          <div class="form-field">
+            <label>Thư mục nhóm (Folder)</label>
+            <input id="new-vm-folder" value="Malware Lab" />
+          </div>
+          <div class="form-field">
+            <label>Hệ điều hành Guest</label>
+            <select id="new-vm-os">
+              <option value="windows11">Windows 11</option>
+              <option value="windows10">Windows 10</option>
+              <option value="linux">Linux</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Profile phần cứng giả lập (Preset)</label>
+            <select id="new-vm-preset">
+              <option value="dell_xps15">Dell XPS 15 9530</option>
+              <option value="lenovo_think_pad_x1">Lenovo ThinkPad X1 Carbon</option>
+              <option value="asus_rog_strix">ASUS ROG Strix G16</option>
+              <option value="msi_creator_z16">MSI Creator Z16</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Mức độ Anti-Fingerprinting</label>
+            <select id="new-vm-stealth">
+              <option value="paranoid">Paranoid (Strict Sandbox + Full Spoof)</option>
+              <option value="balanced">Balanced (Spoof Hardware + CPUID)</option>
+              <option value="disabled">Disabled (QEMU Defaults)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Màn hình Guest (Display Backend)</label>
+            <select id="new-vm-display">
+              <option value="vnc">VNC (Nhúng trực tiếp trong tab)</option>
+              <option value="spice">SPICE (remote-viewer / USB Redir)</option>
+              <option value="gtk">GTK Native</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>RAM (MB)</label>
+            <input id="new-vm-ram" type="number" value="8192" />
+          </div>
+          <div class="form-field">
+            <label>vCPU Cores</label>
+            <input id="new-vm-cores" type="number" value="4" />
+          </div>
+          <div class="form-field">
+            <label>Dung lượng ổ đĩa qcow2 (GB)</label>
+            <input id="new-vm-disk" type="number" value="64" />
+          </div>
+          <div class="form-field">
+            <label>Đường dẫn file ISO cài đặt (tùy chọn)</label>
+            <input id="new-vm-iso" placeholder="/path/to/Win11.iso" />
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input id="new-vm-create-disk" type="checkbox" checked />
+          <span>Tạo ngay file ổ đĩa <span class="mono">disk0.qcow2</span> bằng qemu-img</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button data-close="modal-new-vm">Hủy</button>
+        <button id="btn-submit-new-vm" class="primary">Tạo máy ảo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Snapshot Tree Manager -->
+  <div id="modal-snap-tree" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <span>Snapshot Tree Manager</span>
+        <button data-close="modal-snap-tree">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Tên Snapshot mới</label>
+            <input id="snap-new-name" placeholder="Clean-OS / Before-Sample" />
+          </div>
+          <div class="form-field">
+            <label>Ghi chú</label>
+            <input id="snap-new-notes" placeholder="Trạng thái sạch trước khi chạy mẫu" />
+          </div>
+        </div>
+        <div>
+          <button id="btn-modal-take-snap" class="primary">📸 Chụp Snapshot động (RAM + Disk)</button>
+        </div>
+        <div id="snap-tree-container"></div>
+      </div>
+      <div class="modal-footer">
+        <button data-close="modal-snap-tree">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: VM Settings & Anti-Fingerprinting -->
+  <div id="modal-settings" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <span>VM Settings &amp; Anti-Fingerprinting</span>
+        <button data-close="modal-settings">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="subtabs">
+          <button class="settings-tab primary" data-stab="hardware">Hardware &amp; Network</button>
+          <button class="settings-tab" data-stab="stealth">Anti-Fingerprinting</button>
+          <button class="settings-tab" data-stab="devices">USB &amp; VFIO</button>
+          <button class="settings-tab" data-stab="audit">Stealth Audit</button>
+          <button class="settings-tab" data-stab="cmdline">QEMU CLI</button>
+        </div>
+        <div id="settings-panel"></div>
+      </div>
+      <div class="modal-footer">
+        <button data-close="modal-settings">Đóng</button>
+        <button id="btn-save-settings" class="primary">Lưu cấu hình (vm.toml)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Clone VM -->
+  <div id="modal-clone" class="modal-backdrop">
+    <div class="modal" style="width:460px;">
+      <div class="modal-header">
+        <span>Clone Virtual Machine</span>
+        <button data-close="modal-clone">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label>Tên VM bản sao</label>
+          <input id="clone-new-name" placeholder="Sample-Run-02" />
+        </div>
+        <div class="form-field">
+          <label>Kiểu Clone</label>
+          <select id="clone-type">
+            <option value="linked">Linked Clone (dùng chung backing qcow2 — tạo trong 1 giây)</option>
+            <option value="full">Full Clone (sao chép độc lập, random lại UUID/MAC/Serial)</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button data-close="modal-clone">Hủy</button>
+        <button id="btn-submit-clone" class="primary">Thực hiện Clone</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Virtual Network Editor -->
+  <div id="modal-net-editor" class="modal-backdrop">
+    <div class="modal" style="width:820px;">
+      <div class="modal-header">
+        <span>Virtual Network Editor (Linux Bridge / TAP / NAT / Isolated)</span>
+        <button data-close="modal-net-editor">✕</button>
+      </div>
+      <div class="modal-body" id="net-editor-body"></div>
+      <div class="modal-footer">
+        <button data-close="modal-net-editor">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Automated Malware Detonation Lab -->
+  <div id="modal-detonate" class="modal-backdrop">
+    <div class="modal" style="width:680px;">
+      <div class="modal-header">
+        <span>Automated Malware Detonation Lab</span>
+        <button data-close="modal-detonate">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-field"><label>Nhãn mẫu thử (Sample Label)</label><input id="det-label" value="sample-run-01" /></div>
+          <div class="form-field"><label>Thời gian quan sát (giây)</label><input id="det-duration" type="number" value="30" /></div>
+          <div class="form-field"><label>Snapshot sạch đầu/cuối (tùy chọn)</label><input id="det-snapshot" placeholder="Clean-OS" /></div>
+          <div class="form-field"><label>Interface bắt gói tin (tcpdump)</label><input id="det-iface" class="mono" value="cawere-ho0" /></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <label class="checkbox-row"><input id="det-pcap" type="checkbox" checked /><span>Ghi lưu lượng mạng ra <span class="mono">capture.pcap</span> (cần tcpdump trên Linux)</span></label>
+          <label class="checkbox-row"><input id="det-ram" type="checkbox" /><span>Chụp RAM sau khi chạy mẫu (<span class="mono">memdump.elf</span>)</span></label>
+          <label class="checkbox-row"><input id="det-revert" type="checkbox" checked /><span>Tự động Revert về Snapshot sạch sau khi thu thập</span></label>
+        </div>
+        <textarea id="det-report-md" class="mono" rows="10" style="display:none;" readonly></textarea>
+      </div>
+      <div class="modal-footer">
+        <button data-close="modal-detonate">Đóng</button>
+        <button id="btn-run-detonate" class="primary">☣ Bắt đầu Detonation Run</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: GitHub Contact & Update Center -->
+  <div id="modal-about" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <span>Thông tin liên hệ GitHub &amp; Cập nhật CAwere</span>
+        <button data-close="modal-about">✕</button>
+      </div>
+      <div class="modal-body" id="about-modal-body"></div>
+      <div class="modal-footer">
+        <button id="btn-modal-recheck-update" class="primary">🔄 Kiểm tra bản cập nhật mới</button>
+        <button data-close="modal-about">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
